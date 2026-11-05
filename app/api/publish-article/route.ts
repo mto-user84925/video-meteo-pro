@@ -25,45 +25,30 @@ async function upsertArticle(
   payload: Record<string, unknown>,
   headers: Record<string, string>
 ): Promise<UpsertResult> {
-  const slug = String(payload.slug);
-  const authHeaders = { ...headers, apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
+  const authHeaders = {
+    ...headers,
+    apikey: SUPABASE_KEY,
+    Authorization: `Bearer ${SUPABASE_KEY}`,
+    "Content-Type": "application/json",
+    Prefer: "resolution=merge-duplicates,return=representation",
+  };
 
   try {
-    const findRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/${table}?slug=eq.${encodeURIComponent(slug)}&select=id`,
-      { headers: authHeaders, cache: "no-store" }
-    );
-
-    if (findRes.ok) {
-      const found = (await findRes.json()) as Array<{ id: string }>;
-      if (found.length > 0) {
-        const putRes = await fetch(
-          `${SUPABASE_URL}/rest/v1/${table}?id=eq.${encodeURIComponent(found[0].id)}`,
-          {
-            method: "PATCH",
-            headers: authHeaders,
-            body: JSON.stringify(payload),
-            cache: "no-store",
-          }
-        );
-        if (!putRes.ok) {
-          return { ok: false, updated: false, error: await putRes.text() };
-        }
-        return { ok: true, id: found[0].id, updated: true };
-      }
-    }
-
-    const postRes = await fetch(`${SUPABASE_URL}/rest/v1/${table}`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?on_conflict=slug`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify(payload),
       cache: "no-store",
+      signal: AbortSignal.timeout(15000),
     });
-    if (!postRes.ok) {
-      return { ok: false, updated: false, error: await postRes.text() };
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return { ok: false, updated: false, error: errText };
     }
-    const inserted = (await postRes.json().catch(() => [])) as Array<{ id: string }>;
-    return { ok: true, id: inserted?.[0]?.id, updated: false };
+
+    const data = (await res.json().catch(() => [])) as Array<{ id: string }>;
+    return { ok: true, id: data?.[0]?.id, updated: res.status === 200 };
   } catch (err) {
     return { ok: false, updated: false, error: (err as Error).message };
   }
@@ -212,10 +197,12 @@ export async function POST(req: NextRequest) {
       author,
     };
 
-    // 1. Upsert idempotent dans meteo_posts (clé naturelle : slug).
-    //    BUG corrigé : l'ancien code faisait toujours un POST, donc chaque clic
-    //    sur « Publier » créait un nouvel article en double.
-    const published = await upsertArticle("meteo_posts", meteoPostPayload, headers);
+    // Upsert idempotent en parallèle dans meteo_posts et posts (clé naturelle : slug).
+    const [published, postsSync] = await Promise.all([
+      upsertArticle("meteo_posts", meteoPostPayload, headers),
+      upsertArticle("posts", { ...meteoPostPayload, content: lightHtml }, headers),
+    ]);
+
     if (!published.ok) {
       return NextResponse.json(
         { error: `Erreur Supabase (meteo_posts): ${published.error}` },
@@ -223,12 +210,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Synchronisation de la version claire dans posts (MétéoBTP Pro & Climat-Météo)
-    const postsSync = await upsertArticle(
-      "posts",
-      { ...meteoPostPayload, content: lightHtml },
-      headers
-    );
     if (!postsSync.ok) {
       console.warn("[publish-article] Note synchronisation posts:", postsSync.error);
     }

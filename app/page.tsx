@@ -1088,7 +1088,16 @@ export default function StudioMeteoPage() {
           image_url: coverUrl
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (res.status === 504) {
+          throw new Error("Délai d'attente dépassé (504 Gateway Timeout). Veuillez réessayer.");
+        }
+        throw new Error(`Erreur serveur (${res.status}) : ${rawText.slice(0, 120)}`);
+      }
       if (!res.ok) throw new Error(data.error || "Erreur de publication.");
 
       if (data.slug) setEditSlug(data.slug);
@@ -1340,7 +1349,16 @@ export default function StudioMeteoPage() {
           image_url: coverUrl
         })
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (res.status === 504) {
+          throw new Error("Délai d'attente dépassé (504 Gateway Timeout). Veuillez réessayer.");
+        }
+        throw new Error(`Erreur serveur (${res.status}) : ${rawText.slice(0, 120)}`);
+      }
       if (!res.ok) throw new Error(data.error || "Erreur de publication.");
 
       setArticleProgressPercent(90);
