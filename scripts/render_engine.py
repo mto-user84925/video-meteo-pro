@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import subprocess
 import wave
+import base64
 from PIL import Image, ImageDraw, ImageFont, ImageStat
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +37,7 @@ SUPABASE_KEY = (
     or os.environ.get("SUPABASE_ANON_KEY", "")
 )
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "AIzaSyCkQlnzzB43e8KGiic1K3oAIPYeSV8kQ3Q")
 
 def get_font(name_pref, size):
     candidates = [
@@ -314,10 +316,79 @@ def tts_edge_fallback(text, out_wav):
             os.remove(temp_mp3)
         return False
 
+def tts_gemini_native(text, out_wav):
+    """Synthèse vocale officielle Google Gemini 3.8 Flash TTS (Charon) via l'API Google directe."""
+    if not GEMINI_API_KEY:
+        return False
+    prompt_text = (
+        "Tu es un présentateur météo professionnel expert pour journal télévisé. "
+        "Lis le texte ci-dessous d'une voix posée, modérée, chaleureuse et parfaitement intelligible (environ 150 mots par minute), "
+        "avec de courtes respirations naturelles entre les phrases. Ne prononce jamais 'celsius', dis toujours 'degrés'. "
+        "Prononce exactement et uniquement le texte suivant, mot pour mot, sans rien ajouter d'autre :\n\n"
+        + text
+    )
+    models_to_try = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+    for model in models_to_try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        payload = {
+            "contents": [{
+                "parts": [{"text": prompt_text}]
+            }],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": "Charon"
+                        }
+                    }
+                }
+            }
+        }
+        for attempt in range(1, 3):
+            try:
+                print(f"🎙️ Synthèse vocale officielle Charon (Google {model}, essai {attempt}/2)...", flush=True)
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}
+                )
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    res = json.loads(resp.read().decode())
+                    parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    audio_b64 = None
+                    for p in parts:
+                        if "inlineData" in p and p["inlineData"].get("data"):
+                            audio_b64 = p["inlineData"]["data"]
+                            break
+                    if audio_b64:
+                        raw_bytes = base64.b64decode(audio_b64)
+                        tmp_in = out_wav + ".tmp_gemini.raw"
+                        with open(tmp_in, "wb") as f:
+                            f.write(raw_bytes)
+                        subprocess.run([
+                            "ffmpeg", "-y", "-i", tmp_in,
+                            "-ar", "24000", "-ac", "1", out_wav
+                        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        if os.path.exists(tmp_in):
+                            os.remove(tmp_in)
+                        print(f"✅ Voix off officielle Charon générée avec succès via Google {model} !", flush=True)
+                        return True
+            except Exception as e:
+                print(f"⚠️ Échec Google native ({model}, essai {attempt}) : {e}", flush=True)
+                if attempt < 2:
+                    time.sleep(2)
+    return False
+
 def tts_charon(text, out_wav):
+    # 1. Priorité 1 : Synthèse native Google Gemini 3.8 Flash TTS (Charon) - Haute fidélité, Zéro quota OpenRouter
+    if tts_gemini_native(text, out_wav):
+        return
+
+    # 2. Priorité 2 : OpenRouter TTS
     url = "https://openrouter.ai/api/v1/audio/speech"
     payload = {
-        "model": "google/gemini-3.8-flash-tts",
+        "model": "google/gemini-3.8-flash-lite-tts",
         "input": text,
         "voice": "Charon",
         "language": "fr-FR",
@@ -331,51 +402,46 @@ def tts_charon(text, out_wav):
     }
     pcm = None
     last_error = None
-    for attempt in range(1, 4):
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {OPENROUTER_API_KEY}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": "https://video-meteo-pro.vercel.app",
-                    "X-Title": "Video Meteo Pro Engine"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                ctype = resp.headers.get("content-type", "")
-                pcm = resp.read()
-            # L'endpoint renvoie du PCM 24 kHz mono brut : ~48 000 octets par seconde.
-            # Un corps trop court = réponse d'erreur JSON renvoyée avec un 200.
-            if ctype.startswith("application/json") or len(pcm) < 24000:
-                raise ValueError(
-                    f"réponse TTS inattendue (content-type={ctype}, {len(pcm)} octets)"
+    if OPENROUTER_API_KEY:
+        for attempt in range(1, 3):
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://video-meteo-pro.vercel.app",
+                        "X-Title": "Video Meteo Pro Engine"
+                    }
                 )
-            if len(pcm) % 2:
-                pcm = pcm[:-1]  # garantit un nombre entier d'échantillons 16 bits
-            print(f"🎙️ TTS reçue : {len(pcm) // 1024} Ko PCM mono 24 kHz", flush=True)
-            break
-        except Exception as e:
-            last_error = e
-            print(f"⚠️ TTS tentative {attempt}/3 échouée : {e}", flush=True)
-            if "402" in str(e):
-                # Crédits insuffisants sur OpenRouter : inutile de réessayer 3 fois
-                break
-            if attempt < 3:
-                time.sleep(3 * attempt)
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    ctype = resp.headers.get("content-type", "")
+                    pcm = resp.read()
+                if ctype.startswith("application/json") or len(pcm) < 24000:
+                    raise ValueError(f"réponse TTS inattendue (content-type={ctype}, {len(pcm)} octets)")
+                if len(pcm) % 2:
+                    pcm = pcm[:-1]
+                print(f"🎙️ TTS reçue via OpenRouter : {len(pcm) // 1024} Ko PCM mono 24 kHz", flush=True)
+                with wave.open(out_wav, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(24000)
+                    wf.writeframes(pcm)
+                return
+            except Exception as e:
+                last_error = e
+                print(f"⚠️ TTS OpenRouter tentative {attempt}/2 échouée : {e}", flush=True)
+                if "402" in str(e):
+                    break
+                if attempt < 2:
+                    time.sleep(2)
 
-    if pcm is None:
-        print(f"⚠️ Bascule automatique suite à indisponibilité TTS ({last_error})...", flush=True)
-        if tts_edge_fallback(text, out_wav):
-            return
-        raise RuntimeError(f"Synthèse vocale impossible après 3 tentatives ({last_error})")
-
-    with wave.open(out_wav, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(24000)
-        wf.writeframes(pcm)
+    # 3. Priorité 3 : Fallback edge-tts (secours absolu)
+    print(f"⚠️ Bascule de secours automatique vers edge-tts...", flush=True)
+    if tts_edge_fallback(text, out_wav):
+        return
+    raise RuntimeError(f"Synthèse vocale impossible après toutes les tentatives ({last_error})")
 
 def media_duration(path):
     """Durée réelle d'un visuel (GIF animé ou vidéo) ; 0.0 pour une image fixe."""
