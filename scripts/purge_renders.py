@@ -30,6 +30,7 @@ Usage :
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -43,6 +44,29 @@ RENDERS_PREFIX = "renders/"
 
 # Sessions à ne jamais purger, même anciennes (ex. démonstration).
 PROTECTED = {"session_1792666869378"}
+
+
+def _fetch_referenced_render_paths():
+    """Récupère les chemins renders/... référencés dans posts/meteo_posts pour ne jamais casser d'article."""
+    referenced = set()
+    pat = re.compile(r'blog-images/(renders/[^"\'\s<>?]+)')
+    for table in ("meteo_posts", "posts"):
+        url = f"{SUPABASE_URL}/rest/v1/{table}?select=image_url,content"
+        req = urllib.request.Request(
+            url,
+            headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                rows = json.loads(resp.read().decode("utf-8"))
+            for row in rows:
+                blob = f"{row.get('image_url') or ''} {row.get('content') or ''}"
+                for m in pat.findall(blob):
+                    referenced.add(m)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  avertissement lecture {table} ({exc}) — purge sécurisée annulée", file=sys.stderr)
+            return None
+    return referenced
 
 
 def _headers(content_type="application/json"):
@@ -111,12 +135,15 @@ def main():
     now = datetime.now(timezone.utc)
     max_age = args.max_age_hours * 3600
     keep = {s for s in [args.keep_session.strip()] if s} | PROTECTED
+    referenced_renders = _fetch_referenced_render_paths()
+    if referenced_renders is None:
+        return 1
 
     # 1. Lister les dossiers de session
     roots = list_prefix(RENDERS_PREFIX)
     sessions = [r["name"] for r in roots if r.get("name", "").startswith("session_")]
 
-    print(f"Dossiers de session examines : {len(sessions)}")
+    print(f"Dossiers de session examines : {len(sessions)} (images protegees : {len(referenced_renders)})")
     print(f"Regle : suppression si inactif depuis > {args.max_age_hours:.0f} h")
     if keep:
         print(f"Conserves : {', '.join(sorted(keep))}")
@@ -147,21 +174,27 @@ def main():
         if age <= max_age:
             continue
 
-        size = sum(int((f.get("metadata") or {}).get("size") or 0) for f in files)
-        to_delete.append((sess, len(files), size, newest))
+        deletable = [
+            f for f in files
+            if f"{RENDERS_PREFIX}{sess}/{f['name']}" not in referenced_renders
+        ]
+        if not deletable:
+            continue
+
+        size = sum(int((f.get("metadata") or {}).get("size") or 0) for f in deletable)
+        to_delete.append((sess, deletable, size, newest))
         freed += size
 
     print(f"\nSessions a purger : {len(to_delete)}")
-    for sess, count, size, newest in sorted(to_delete, key=lambda x: x[3]):
+    for sess, deletable, size, newest in sorted(to_delete, key=lambda x: x[3]):
         action = "[simulation] " if args.dry_run else ""
-        print(f"  {action}{sess} : {count} fichiers, {size / 1024 / 1024:.1f} Mo, "
+        print(f"  {action}{sess} : {len(deletable)} fichiers, {size / 1024 / 1024:.1f} Mo, "
               f"derniere activite {newest.strftime('%d/%m %H:%M')} UTC")
 
         if args.dry_run:
             continue
 
-        files = list_prefix(f"{RENDERS_PREFIX}{sess}/")
-        for f in files:
+        for f in deletable:
             delete_object(f"{RENDERS_PREFIX}{sess}/{f['name']}")
 
     mb = freed / 1024 / 1024

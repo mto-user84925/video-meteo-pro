@@ -74,3 +74,9 @@ jobs:
       - name: Publish failure status
         if: failure() || cancelled()
         run: python scripts/publish_failure_status.py --session-id "$SESSION_ID"
+
+      # Garde-fou quota gratuit 1 Go : purge les anciens rendus (> 24h) non référencés
+      - name: Purge old temporary renders (> 24h)
+        if: always()
+        continue-on-error: true
+        run: python scripts/purge_renders.py --max-age-hours 24 --keep-session "$SESSION_ID"
