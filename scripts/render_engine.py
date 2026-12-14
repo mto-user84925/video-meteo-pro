@@ -840,7 +840,8 @@ def render(job_file):
             "-filter_complex", filter_complex,
             "-map", "[outv]",
             "-t", f"{clip_dur:.3f}",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            "-maxrate", "2500k", "-bufsize", "5000k",
             "-pix_fmt", "yuv420p", "-r", "30",
             clip_path
         ])
@@ -884,7 +885,8 @@ def render(job_file):
             "-filter_complex", filter_complex,
             "-map", "[outv]",
             "-t", f"{clip_dur:.3f}",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            "-maxrate", "2500k", "-bufsize", "5000k",
             "-pix_fmt", "yuv420p", "-r", "30",
             clip_path
         ])
