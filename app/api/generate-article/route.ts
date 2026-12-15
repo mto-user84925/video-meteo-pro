@@ -63,7 +63,7 @@ RÉDIGE MAINTENANT L'ARTICLE WEB COMPLET (ENTRE === DEBUT ARTICLE === ET === FIN
         "X-Title": "Video Meteo Pro DeepSeek Article Generator"
       },
       body: JSON.stringify({
-        model: "deepseek/deepseek-v4.1-flash-1017",
+        model: "deepseek/deepseek-v4.1-flash-1214",
         messages: [
           {
             role: "system",
@@ -99,7 +99,7 @@ RÉDIGE MAINTENANT L'ARTICLE WEB COMPLET (ENTRE === DEBUT ARTICLE === ET === FIN
 
     return NextResponse.json({
       success: true,
-      model: "deepseek/deepseek-v4.1-flash-1017",
+      model: "deepseek/deepseek-v4.1-flash-1214",
       content: rawContent
     });
   } catch (err) {

@@ -876,7 +876,7 @@ export default function StudioMeteoPage() {
     setArticleProgressPercent(15);
     setArticleElapsedSeconds(0);
 
-    addArticleLog("🤖 Connexion à l'API OpenRouter (Modèle : deepseek/deepseek-v4.1-flash-1017)...", "ia");
+    addArticleLog("🤖 Connexion à l'API OpenRouter (Modèle : deepseek/deepseek-v4.1-flash-1214)...", "ia");
     addArticleLog("📜 Chargement du Prompt Maître Officiel ACTUBTP (Règle Zéro Média externe, Météo-Climat Pro)...", "info");
     addArticleLog(`⏱️ Calibrage vidéo : ${targetDuration}s (~${Math.round(targetDuration * 2.9)} mots ciblés pour les scènes)`, "info");
     addArticleLog(`🎯 Sujet analysé : "${rawToUse.slice(0, 90)}${rawToUse.length > 90 ? '...' : ''}"`, "info");
